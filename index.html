@@ -20,6 +20,9 @@ h1{font-size:1.4rem;margin:.3em 0}
 .win{outline:3px solid #fff;box-shadow:0 0 10px 3px #fff}
 .ficha{width:24px;height:24px;display:inline-block;vertical-align:middle;flex:none}
 button.b{font:inherit;padding:9px 16px;border-radius:8px;border:0;background:var(--tab);color:#fff;margin:6px;cursor:pointer}
+button.elegir{border:3px solid transparent}
+button.elegir[aria-pressed=true]{border-color:var(--tx)}
+button.elegir:disabled{opacity:.4}
 input{width:100%;box-sizing:border-box;padding:8px;font:inherit}
 </style>
 </head>
@@ -32,38 +35,50 @@ input{width:100%;box-sizing:border-box;padding:8px;font:inherit}
   <button class="b" id="copiar">Copiar enlace</button>
 </div>
 <div id="estado" role="status">Conectando…</div>
+<div id="colores"></div>
 <div id="tablero"></div>
+<p id="rival"></p>
 <button class="b" id="otra" hidden>Jugar otra</button>
-<p>Jugador 1: <span class="f ficha c0"></span> rojo y <span class="f ficha c2"></span> azul<br>Jugador 2: <span class="f ficha c1"></span> amarillo y <span class="f ficha c3"></span> verde<br>Gana quien una 4 fichas del <b>mismo color</b>.</p>
+<p>Jugador 1: <span class="f ficha c0"></span> rojo y <span class="f ficha c2"></span> azul<br>Jugador 2: <span class="f ficha c1"></span> amarillo y <span class="f ficha c3"></span> verde<br>Cada color tiene 18 fichas.<br>Gana quien una 4 fichas del <b>mismo color</b>.</p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>
-const W=9,H=8,NOM=['rojo','amarillo','azul','verde'];
+const W=9,H=8,MAX=W*H/4,NOM=['rojo','amarillo','azul','verde'];
 const $=id=>document.getElementById(id);
 const sala=new URLSearchParams(location.hash.slice(1)).get('sala');
 const soyHost=!sala||sessionStorage.getItem('miSala')===sala;
 const yo=soyHost?0:1;
-let estado={jugadas:[],partida:0},conn=null,online=false,aviso='Conectando…';
+let sel=yo,estado={jugadas:[],partida:0},conn=null,online=false,aviso='Conectando…';
 
-if(soyHost){try{estado=JSON.parse(sessionStorage.getItem('estado'))||estado}catch(e){}}
+if(soyHost){try{estado=JSON.parse(sessionStorage.getItem('estado2'))||estado}catch(e){}}
 
 // Reconstruye el tablero a partir de la lista de columnas jugadas
 function calcular(){
   const t=Array.from({length:W},()=>[]);let gana=null;
-  estado.jugadas.forEach((x,n)=>{
-    const color=(n+estado.partida)%4,y=t[x].length;t[x].push(color);
+  const usadas=[0,0,0,0];
+  estado.jugadas.forEach(([x,color])=>{
+    const y=t[x].length;t[x].push(color);usadas[color]++;
     for(const[dx,dy]of[[1,0],[0,1],[1,1],[1,-1]]){
       const linea=[[x,y]];
       for(const s of[1,-1])for(let i=1;t[x+dx*i*s]?.[y+dy*i*s]===color;i++)linea.push([x+dx*i*s,y+dy*i*s]);
       if(linea.length>=4)gana={color,linea};
     }
   });
-  const turno=(estado.jugadas.length+estado.partida)%4;
-  return{t,gana,turno,lleno:estado.jugadas.length===W*H};
+  const turno=(estado.jugadas.length+estado.partida)%2;
+  return{t,gana,turno,quedan:usadas.map(u=>MAX-u),lleno:estado.jugadas.length===W*H};
 }
 
 function pintar(){
-  const{t,gana,turno,lleno}=calcular(),fin=gana||lleno,mio=turno%2===yo;
+  const{t,gana,turno,lleno,quedan}=calcular(),fin=gana||lleno,mio=turno===yo;
+  if(!quedan[sel])sel=(sel+2)%4;
+  $('colores').replaceChildren(...[yo,yo+2].map(c=>{
+    const b=document.createElement('button');b.className='b elegir';
+    b.setAttribute('aria-pressed',c===sel);b.disabled=!quedan[c]||!!fin;
+    b.innerHTML=`<span class="f ficha c${c}"></span> ${NOM[c]}: ${quedan[c]}`;
+    b.onclick=()=>{sel=c;pintar()};
+    return b;
+  }));
+  $('rival').textContent='Al rival le quedan: '+[1-yo,3-yo].map(c=>quedan[c]+' de '+NOM[c]).join(' y ');
   $('tablero').replaceChildren(...t.map((col,x)=>{
     const b=document.createElement('button');b.className='col';
     b.setAttribute('aria-label','Columna '+(x+1));
@@ -77,28 +92,28 @@ function pintar(){
     }
     return b;
   }));
-  const c=gana?gana.color:turno,ficha=`<span class="f ficha c${c}"></span>`;
-  $('estado').innerHTML=!online?aviso:gana?ficha+(c%2===yo?'¡Has ganado':'Gana tu rival')+' con el '+NOM[c]:lleno?'Empate':ficha+(mio?'Te toca: ':'Turno del rival: ')+NOM[c];
+  const c=gana?gana.color:mio?sel:1-yo,ficha=`<span class="f ficha c${c}"></span>`;
+  $('estado').innerHTML=!online?aviso:gana?ficha+(c%2===yo?'¡Has ganado':'Gana tu rival')+' con el '+NOM[c]:lleno?'Empate':ficha+(mio?'Te toca: elige color y columna':'Turno del rival');
   $('otra').hidden=!fin||!online;
 }
 
 // El anfitrión guarda la partida y la envía al invitado
 function publicar(){
-  sessionStorage.setItem('estado',JSON.stringify(estado));
+  sessionStorage.setItem('estado2',JSON.stringify(estado));
   if(conn?.open)conn.send({estado});
   pintar();
 }
-function aplicar(x,quien){
-  const{t,gana,turno}=calcular();
-  if(gana||turno%2!==quien||!Number.isInteger(x)||!t[x]||t[x].length>=H)return;
-  estado.jugadas.push(x);publicar();
+function aplicar(x,color,quien){
+  const{t,gana,turno,quedan}=calcular();
+  if(gana||turno!==quien||(color!==quien&&color!==quien+2)||!quedan[color]||!Number.isInteger(x)||!t[x]||t[x].length>=H)return;
+  estado.jugadas.push([x,color]);publicar();
 }
 function nueva(){
   const{gana,lleno}=calcular();
   if(!gana&&!lleno)return;
   estado={jugadas:[],partida:estado.partida+1};publicar();
 }
-function jugar(x){soyHost?aplicar(x,0):conn.send({col:x})}
+function jugar(x){soyHost?aplicar(x,sel,0):conn.send({col:x,color:sel})}
 $('otra').onclick=()=>soyHost?nueva():conn.send({nueva:true});
 
 function enganchar(c){
@@ -108,7 +123,7 @@ function enganchar(c){
     if(c!==conn)return;
     if(!soyHost){estado=d.estado;pintar()}
     else if(d.nueva)nueva();
-    else aplicar(d.col,1);
+    else aplicar(d.col,d.color,1);
   });
   c.on('close',()=>{
     if(c!==conn)return;
