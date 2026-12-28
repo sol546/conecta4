@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Conecta 4 a cuatro colores</title>
+<style>
+:root{--bg:#eef0f6;--tx:#1d2140;--tab:#2b2f5e;--hole:#eef0f6;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#14162a;--tx:#eef0ff;--tab:#343a73;--hole:#14162a;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif;text-align:center}
+main{max-width:520px;margin:auto;padding:12px}
+h1{font-size:1.4rem;margin:.3em 0}
+#estado{font-weight:700;min-height:2.8em;display:flex;align-items:center;justify-content:center;gap:8px}
+#tablero{display:grid;grid-template-columns:repeat(9,1fr);background:var(--tab);padding:6px;border-radius:14px}
+.col{display:flex;flex-direction:column;gap:4px;padding:2px;background:none;border:0;border-radius:8px;cursor:pointer}
+.col:disabled{cursor:default}
+.col:not(:disabled):hover,.col:focus-visible{background:#fff3}
+.f{aspect-ratio:1;border-radius:50%;background:var(--hole);display:block}
+.f.c0{background:#e5262d}.f.c1{background:#ffd000}.f.c2{background:#1f6fe5}.f.c3{background:#1fa84f}
+.win{outline:3px solid #fff;box-shadow:0 0 10px 3px #fff}
+.ficha{width:24px;height:24px;display:inline-block;vertical-align:middle;flex:none}
+button.b{font:inherit;padding:9px 16px;border-radius:8px;border:0;background:var(--tab);color:#fff;margin:6px;cursor:pointer}
+input{width:100%;box-sizing:border-box;padding:8px;font:inherit}
+</style>
+</head>
+<body>
+<main>
+<h1>Conecta 4 a cuatro colores</h1>
+<p id="rol"></p>
+<div id="invitar" hidden>
+  <input id="enlace" readonly aria-label="Enlace de invitación">
+  <button class="b" id="copiar">Copiar enlace</button>
+</div>
+<div id="estado" role="status">Conectando…</div>
+<div id="tablero"></div>
+<button class="b" id="otra" hidden>Jugar otra</button>
+<p>Jugador 1: <span class="f ficha c0"></span> rojo y <span class="f ficha c2"></span> azul<br>Jugador 2: <span class="f ficha c1"></span> amarillo y <span class="f ficha c3"></span> verde<br>Gana quien una 4 fichas del <b>mismo color</b>.</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const W=9,H=8,NOM=['rojo','amarillo','azul','verde'];
+const $=id=>document.getElementById(id);
+const sala=new URLSearchParams(location.hash.slice(1)).get('sala');
+const soyHost=!sala||sessionStorage.getItem('miSala')===sala;
+const yo=soyHost?0:1;
+let estado={jugadas:[],partida:0},conn=null,online=false,aviso='Conectando…';
+
+if(soyHost){try{estado=JSON.parse(sessionStorage.getItem('estado'))||estado}catch(e){}}
+
+// Reconstruye el tablero a partir de la lista de columnas jugadas
+function calcular(){
+  const t=Array.from({length:W},()=>[]);let gana=null;
+  estado.jugadas.forEach((x,n)=>{
+    const color=(n+estado.partida)%4,y=t[x].length;t[x].push(color);
+    for(const[dx,dy]of[[1,0],[0,1],[1,1],[1,-1]]){
+      const linea=[[x,y]];
+      for(const s of[1,-1])for(let i=1;t[x+dx*i*s]?.[y+dy*i*s]===color;i++)linea.push([x+dx*i*s,y+dy*i*s]);
+      if(linea.length>=4)gana={color,linea};
+    }
+  });
+  const turno=(estado.jugadas.length+estado.partida)%4;
+  return{t,gana,turno,lleno:estado.jugadas.length===W*H};
+}
+
+function pintar(){
+  const{t,gana,turno,lleno}=calcular(),fin=gana||lleno,mio=turno%2===yo;
+  $('tablero').replaceChildren(...t.map((col,x)=>{
+    const b=document.createElement('button');b.className='col';
+    b.setAttribute('aria-label','Columna '+(x+1));
+    b.disabled=!online||!!fin||!mio||col.length===H;
+    b.onclick=()=>jugar(x);
+    for(let y=H-1;y>=0;y--){
+      const d=document.createElement('span'),c=col[y];d.className='f';
+      if(c!==undefined){d.classList.add('c'+c)}
+      if(gana?.linea.some(p=>p[0]===x&&p[1]===y))d.classList.add('win');
+      b.append(d);
+    }
+    return b;
+  }));
+  const c=gana?gana.color:turno,ficha=`<span class="f ficha c${c}"></span>`;
+  $('estado').innerHTML=!online?aviso:gana?ficha+(c%2===yo?'¡Has ganado':'Gana tu rival')+' con el '+NOM[c]:lleno?'Empate':ficha+(mio?'Te toca: ':'Turno del rival: ')+NOM[c];
+  $('otra').hidden=!fin||!online;
+}
+
+// El anfitrión guarda la partida y la envía al invitado
+function publicar(){
+  sessionStorage.setItem('estado',JSON.stringify(estado));
+  if(conn?.open)conn.send({estado});
+  pintar();
+}
+function aplicar(x,quien){
+  const{t,gana,turno}=calcular();
+  if(gana||turno%2!==quien||!Number.isInteger(x)||!t[x]||t[x].length>=H)return;
+  estado.jugadas.push(x);publicar();
+}
+function nueva(){
+  const{gana,lleno}=calcular();
+  if(!gana&&!lleno)return;
+  estado={jugadas:[],partida:estado.partida+1};publicar();
+}
+function jugar(x){soyHost?aplicar(x,0):conn.send({col:x})}
+$('otra').onclick=()=>soyHost?nueva():conn.send({nueva:true});
+
+function enganchar(c){
+  conn=c;
+  c.on('open',()=>{online=true;soyHost?publicar():pintar()});
+  c.on('data',d=>{
+    if(c!==conn)return;
+    if(!soyHost){estado=d.estado;pintar()}
+    else if(d.nueva)nueva();
+    else aplicar(d.col,1);
+  });
+  c.on('close',()=>{
+    if(c!==conn)return;
+    online=false;aviso='Se ha desconectado la otra persona. '+(soyHost?'Que vuelva a abrir el enlace.':'Reintentando…');
+    pintar();
+    if(!soyHost)setTimeout(()=>location.reload(),3000);
+  });
+}
+
+$('rol').textContent='Eres el jugador '+(yo+1);
+pintar();
+
+if(location.protocol==='file:'){
+  aviso='Para jugar en remoto hay que subir este archivo a internet (por ejemplo, Netlify Drop).';pintar();
+}else if(!window.Peer){
+  aviso='No se ha podido cargar la conexión. Revisa internet y recarga.';pintar();
+}else{
+  const id=soyHost?(sala||'c4-'+crypto.getRandomValues(new Uint32Array(2)).join('-')):undefined;
+  const peer=soyHost?new Peer(id):new Peer();
+  peer.on('open',mi=>{
+    if(soyHost){
+      sessionStorage.setItem('miSala',mi);
+      history.replaceState(null,'','#sala='+mi);
+      $('enlace').value=location.href;$('invitar').hidden=false;
+      aviso='Pasa el enlace y espera a la otra persona…';pintar();
+    }else enganchar(peer.connect(sala,{reliable:true}));
+  });
+  peer.on('connection',c=>{
+    if(!soyHost)return;
+    // Solo dos jugadores: se rechaza a un tercero mientras haya alguien
+    if(conn?.open){c.on('open',()=>c.close());return}
+    enganchar(c);
+  });
+  peer.on('error',e=>{
+    online=false;
+    aviso=e.type==='peer-unavailable'?'La sala no está abierta. Pide al anfitrión que deje la página abierta y recarga.':'Error de conexión ('+e.type+'). Recarga la página.';
+    pintar();
+  });
+}
+$('copiar').onclick=async()=>{
+  try{await navigator.clipboard.writeText($('enlace').value);$('copiar').textContent='Copiado'}
+  catch(e){$('enlace').select()}
+};
+</script>
+</body>
+</html>
